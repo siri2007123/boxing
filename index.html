@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Boxing Game with Sound</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: black; }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <video id="webcam" autoplay playsinline style="display:none;"></video>
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Sounds -->
+  <audio id="hitSound" src="https://actions.google.com/sounds/v1/impacts/wood_plank_flicks.ogg"></audio>
+  <audio id="comboSound" src="https://actions.google.com/sounds/v1/cartoon/cartoon_boing.ogg"></audio>
+  <audio id="bgMusic" src="https://actions.google.com/sounds/v1/ambiences/crowd_cheer.ogg" loop></audio>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+  <script>
+  const video = document.getElementById("webcam");
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = canvas.getContext("2d");
+
+  const hitSound = document.getElementById("hitSound");
+  const comboSound = document.getElementById("comboSound");
+  const bgMusic = document.getElementById("bgMusic");
+  bgMusic.volume = 0.2;
+  bgMusic.play();
+
+  function resizeCanvas() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+  }
+  window.addEventListener("resize", resizeCanvas);
+  resizeCanvas();
+
+  let score = 0;
+  let target = { x: canvas.width/2, y: canvas.height/2, r: 90 };
+  let lastHitTime = 0;
+  let hitFlash = 0;
+  let bursts = [];
+  let lastHitScore = 0;
+  let streakCount = 0;
+
+  const lastPositions = [null, null];
+
+  function drawTarget() {
+    ctx.beginPath();
+    ctx.fillStyle = hitFlash > 0 ? "lime" : "red";
+    ctx.arc(target.x, target.y, target.r, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  function detectHit(handX, handY, speed) {
+    const dx = handX - target.x;
+    const dy = handY - target.y;
+    const distance = Math.sqrt(dx*dx + dy*dy);
+    const now = Date.now();
+
+    if (distance < target.r + 40 && now - lastHitTime > 60 && speed > 10) {
+      score++;
+      hitFlash = 5;
+      lastHitTime = now;
+
+      // Play hit sound
+      hitSound.currentTime = 0;
+      hitSound.play();
+
+      // Burst effect
+      bursts.push({x: target.x, y: target.y, r: target.r, alpha: 1});
+
+      // Check combo (3 hits within 1 second)
+      if (score - lastHitScore === 1) {
+        streakCount++;
+        if (streakCount >= 3) {
+          comboSound.currentTime = 0;
+          comboSound.play();
+          streakCount = 0;
+        }
+      } else streakCount = 1;
+      lastHitScore = score;
+
+      // Move target
+      target.x = Math.random() * (canvas.width - 200) + 100;
+      target.y = Math.random() * (canvas.height - 200) + 100;
+    }
+  }
+
+  function drawBursts() {
+    bursts.forEach((b, i) => {
+      ctx.beginPath();
+      ctx.strokeStyle = `rgba(255,255,0,${b.alpha})`;
+      ctx.lineWidth = 6;
+      ctx.arc(b.x, b.y, b.r + (1-b.alpha)*60, 0, Math.PI*2);
+      ctx.stroke();
+      b.alpha -= 0.05;
+    });
+    bursts = bursts.filter(b => b.alpha > 0);
+  }
+
+  const hands = new Hands({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+  });
+  hands.setOptions({
+    maxNumHands: 2,
+    modelComplexity: 0,
+    minDetectionConfidence: 0.6,
+    minTrackingConfidence: 0.6
+  });
+
+  hands.onResults((results) => {
+    ctx.save();
+    ctx.scale(-1, 1);
+    ctx.drawImage(results.image, -canvas.width, 0, canvas.width, canvas.height);
+    ctx.restore();
+
+    drawTarget();
+    drawBursts();
+
+    if (results.multiHandLandmarks) {
+      results.multiHandLandmarks.forEach((landmarks, i) => {
+        const tip = landmarks[8];
+        const handX = (1 - tip.x) * canvas.width;
+        const handY = tip.y * canvas.height;
+
+        // compute speed
+        let speed = 0;
+        if (lastPositions[i]) {
+          const dx = handX - lastPositions[i].x;
+          const dy = handY - lastPositions[i].y;
+          speed = Math.sqrt(dx*dx + dy*dy);
+        }
+        lastPositions[i] = {x:handX, y:handY};
+
+        ctx.beginPath();
+        ctx.arc(handX, handY, 35, 0, Math.PI*2);
+        ctx.fillStyle = i === 0 ? "cyan" : "green";
+        ctx.fill();
+
+        detectHit(handX, handY, speed);
+      });
+    }
+
+    ctx.font = "bold 80px Arial";
+    ctx.fillStyle = hitFlash > 0 ? "yellow" : "white";
+    ctx.textAlign = "center";
+    ctx.fillText("Score: " + score, canvas.width/2, 100);
+    if (hitFlash > 0) hitFlash--;
+  });
+
+  const camera = new Camera(video, {
+    onFrame: async () => {
+      await hands.send({ image: video });
+    },
+    width: 1280,
+    height: 720
+  });
+  camera.start();
+  </script>
+</body>
+</html>
